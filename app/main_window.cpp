@@ -65,7 +65,6 @@
 #include "file_watch.hpp"
 #include "file_types.hpp"
 #include "find_bar.hpp"
-#include "html_paste.hpp"
 #include "line_merge.hpp"
 #include "mcp_access.hpp"
 #include "mcp_bridge.hpp"
@@ -78,6 +77,7 @@
 #include "toolbar_icons.hpp"
 #include "lumos/commands.hpp"
 #include "lumos/log.hpp"
+#include "lumos/qt/html_paste.hpp"
 #include "lumos/qt/source_editor.hpp"
 #include "lumos/tools.hpp"
 
@@ -1957,7 +1957,7 @@ void MainWindow::paste_from_html() {
   const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
   if (editor->is_read_only() || mime == nullptr || !mime->hasHtml()) return;
   std::optional<lumos::CommandResult> result =
-      paste_html(editor->document(), editor->selection(), mime->html(), editor->newline());
+      lumos::qt::paste_html(editor->document(), editor->selection(), mime->html(), editor->newline());
   if (result)
     editor->apply_command(result);
   else

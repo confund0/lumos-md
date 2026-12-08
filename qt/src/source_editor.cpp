@@ -1291,8 +1291,7 @@ void SourceEditor::redo() {
 
 void SourceEditor::copy() {
   if (!has_selection()) return;
-  const std::string s = selected_text();
-  QGuiApplication::clipboard()->setText(QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size())));
+  put_selection(QClipboard::Clipboard);
 }
 
 void SourceEditor::cut() {
@@ -1322,10 +1321,18 @@ std::optional<QClipboard::Mode> SourceEditor::primary_mode() const {
 }
 
 void SourceEditor::set_primary_selection() {
-  const auto mode = primary_mode();
-  if (!mode || !has_selection()) return;
+  if (!primary_mode() || !has_selection()) return;
+  put_selection(QClipboard::Selection);
+}
+
+void SourceEditor::put_selection(QClipboard::Mode mode) {
   const std::string s = selected_text();
-  QGuiApplication::clipboard()->setText(QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size())), *mode);
+  auto mime = std::make_unique<QMimeData>();
+  mime->setText(QString::fromUtf8(s.data(), static_cast<qsizetype>(s.size())));
+  if (clipboard_hook_)
+    clipboard_hook_(std::move(mime), mode);
+  else
+    QGuiApplication::clipboard()->setMimeData(mime.release(), clipboard_as_primary_ ? QClipboard::Clipboard : mode);
 }
 
 void SourceEditor::paste_primary(std::size_t pos) {

@@ -1,15 +1,18 @@
 
 #include "document_tab.hpp"
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
 #include <QMetaObject>
+#include <QMimeData>
 #include <QPointer>
 #include <QSaveFile>
 #include <QTextCharFormat>
@@ -20,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -73,6 +77,16 @@ DocumentTab::DocumentTab(QWidget* parent) : QWidget(parent) {
   });
   connect(editor_, &lumos::qt::SourceEditor::linkActivated, this,
           [this](const lumos::LinkTarget& target) { open_link(target); });
+  editor_->set_clipboard_hook([this](std::unique_ptr<QMimeData> mime, QClipboard::Mode mode) {
+    if (mode == QClipboard::Clipboard) {
+      const auto html = lumos::selection_html(editor_->document(), editor_->selection());
+      if (!html)
+        lumos::log(lumos::LogLevel::warn, kComp, "copy_html_over_cap", {{"bytes", std::to_string(editor_->length())}});
+      else if (!html->empty())
+        mime->setHtml(QStringLiteral("<meta charset=\"utf-8\">") + QString::fromStdString(*html));
+    }
+    QGuiApplication::clipboard()->setMimeData(mime.release(), mode);
+  });
 }
 
 void DocumentTab::open_link(const lumos::LinkTarget& target) {

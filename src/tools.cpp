@@ -214,4 +214,124 @@ std::optional<LinkTarget> link_at(const Document& document, std::size_t offset) 
   return std::nullopt;
 }
 
+namespace {
+
+void append_punct_escaped(std::string_view s, std::string& out) {
+  for (char c : s) {
+    if (md::is_ascii_punctuation(c)) out += '\\';
+    out += c;
+  }
+}
+
+std::string definitions_text(const SyntaxTree& tree, const TextSource& text) {
+  std::string out;
+  for (const auto& [label, def] : md::build_ref_defs(tree, text)) {
+    if (label.size() > 999) continue;  
+    out += '[';
+    out += label;
+    out += "]: <";
+    append_punct_escaped(md::link_href(tree, text, def.destination), out);
+    out += '>';
+    if (def.title != no_node) {
+      out += " \"";
+      append_punct_escaped(md::link_title_text(tree, text, def.title), out);
+      out += '"';
+    }
+    out += '\n';
+  }
+  if (!out.empty()) out += '\n';
+  return out;
+}
+
+std::string dedent(std::string_view s) {
+  const auto lines = [&](auto&& fn) {
+    for (std::size_t pos = 0; pos < s.size();) {
+      const std::size_t nl = s.find('\n', pos);
+      const std::size_t end = nl == std::string_view::npos ? s.size() : nl + 1;
+      fn(s.substr(pos, end - pos));
+      pos = end;
+    }
+  };
+  const auto indent = [](std::string_view line) {
+    std::size_t n = 0;
+    while (n < line.size() && md::is_space_or_tab(line[n])) ++n;
+    return n;
+  };
+  const auto blank = [](std::string_view line) {
+    return line.find_first_not_of(" \t\r\n") == std::string_view::npos;
+  };
+  std::optional<std::string_view> common;
+  lines([&](std::string_view line) {
+    if (blank(line)) return;
+    std::string_view ws = line.substr(0, indent(line));
+    if (common) {
+      const auto diff = std::mismatch(ws.begin(), ws.end(), common->begin(), common->end()).first;
+      ws = ws.substr(0, static_cast<std::size_t>(diff - ws.begin()));
+    }
+    common = ws;
+  });
+  if (!common || common->empty()) return std::string(s);
+  std::string out;
+  out.reserve(s.size());
+  lines([&](std::string_view line) { out += line.substr(std::min(indent(line), common->size())); });
+  return out;
+}
+
+}  
+
+std::optional<std::string> selection_html(const Document& document, Selection selection,
+                                          const md::HtmlOptions& options) {
+  const SyntaxTree& tree = document.tree();
+  const TextSource& text = document.buffer();
+  std::size_t start = std::min(selection.anchor, selection.cursor);
+  const std::size_t end = std::min(std::max(selection.anchor, selection.cursor), document.size());
+  const NodeId first = tree.first_child(tree.root());
+  if (first != no_node && tree.node(first).kind == NodeKind::front_matter) start = std::max(start, tree.node(first).end);
+  if (start >= end) return std::string();
+
+  std::string scratch;
+  NodeId code = tree.node_at(start);
+  while (code != no_node && tree.node(code).kind != NodeKind::code_block) code = tree.node(code).parent;
+  NodeId content = no_node, info = no_node;
+  if (code != no_node) {
+    for (NodeId c : tree.children(code)) {
+      if (tree.node(c).kind == NodeKind::code_content) content = c;
+      if (tree.node(c).kind == NodeKind::info_string) info = c;
+    }
+  }
+  if (content != no_node && tree.node(content).start <= start && end <= tree.node(content).end) {
+    std::string body(start == tree.node(content).start ? tree.node(content).virtual_spaces : 0, ' ');
+    md::walk_inline_bytes(tree, text, content, start, end, [&](char c) { body += c; });
+    std::size_t run = 0, longest = 0;  
+    for (char c : body) {
+      run = c == '~' ? run + 1 : 0;
+      longest = std::max(longest, run);
+    }
+    const std::string fence(std::max<std::size_t>(3, longest + 1), '~');
+    scratch = fence;
+    if (info != no_node) scratch += md::slice(text, tree.node(info).start, tree.node(info).end);
+    scratch += '\n';
+    scratch += body;
+    if (body.empty() || body.back() != '\n') scratch += '\n';
+    scratch += fence;
+    scratch += '\n';
+  } else {
+    const std::size_t line_start = text.line_start(text.line_of(start));
+    const std::string before = md::slice(text, line_start, start);
+    if (std::all_of(before.begin(), before.end(), md::is_space_or_tab)) start = line_start;
+    scratch = definitions_text(tree, text);
+    scratch += dedent(md::slice(text, start, end));
+  }
+
+  Dialect dialect = document.dialect();
+  dialect.front_matter = false;  
+  const Document doc(std::move(scratch), dialect);
+  std::string out;
+  if (!md::render_html(doc.tree(), doc.buffer(), options, out)) {
+    log(LogLevel::debug, kComp, "selection_html_over_cap", {{"bytes", num(end - start)}});
+    return std::nullopt;
+  }
+  return out;
+}
+
 }  

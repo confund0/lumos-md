@@ -119,6 +119,7 @@ class TestSourceEditor : public QObject {
   void selection_copy_cut_paste();
   void mouse_click_and_double_click();
   void primary_selection_gestures();
+  void clipboard_hook();
   void middle_click_pastes_primary();
   void ctrl_click_on_link();
   void inline_images_off_by_default();
@@ -515,6 +516,62 @@ void TestSourceEditor::primary_selection_gestures() {
   QCOMPARE(clip->text(), QString("fi"));
   key(&ed, Qt::Key_A, Qt::ControlModifier);
   QCOMPARE(clip->text(), QString("first line\nsecond words here\nthird"));
+}
+
+void TestSourceEditor::clipboard_hook() {
+  SourceEditor ed;
+  ed.resize(600, 400);
+  ed.set_text("alpha beta gamma");
+  QClipboard* clip = QApplication::clipboard();
+  clip->setText("none");
+  struct Call {
+    QString text;
+    QClipboard::Mode mode;
+    std::string doc;
+    lumos::Selection sel;
+  };
+  std::vector<Call> calls;
+  ed.set_clipboard_hook([&](std::unique_ptr<QMimeData> data, QClipboard::Mode mode) {
+    calls.push_back({data->text(), mode, ed.text(), ed.selection()});
+  });
+
+  ed.select(6, 10);
+  key(&ed, Qt::Key_C, Qt::ControlModifier);
+  QCOMPARE(calls.size(), std::size_t{1});
+  QCOMPARE(calls[0].text, QString("beta"));
+  QCOMPARE(calls[0].mode, QClipboard::Clipboard);
+  QCOMPARE(clip->text(), QString("none"));
+
+  key(&ed, Qt::Key_X, Qt::ControlModifier);
+  QCOMPARE(calls.size(), std::size_t{2});
+  QCOMPARE(calls[1].text, QString("beta"));
+  QCOMPARE(calls[1].doc, std::string("alpha beta gamma"));
+  QCOMPARE(calls[1].sel.anchor, std::size_t{6});
+  QCOMPARE(calls[1].sel.cursor, std::size_t{10});
+  QCOMPARE(ed.text(), std::string("alpha  gamma"));
+  QCOMPARE(clip->text(), QString("none"));
+
+  ed.set_read_only(true);
+  ed.select(0, 5);
+  ed.cut();
+  QCOMPARE(calls.size(), std::size_t{2});
+  ed.copy();
+  QCOMPARE(calls.size(), std::size_t{3});
+  QCOMPARE(calls[2].text, QString("alpha"));
+  ed.set_read_only(false);
+
+  ed.use_clipboard_as_primary_for_tests(true);
+  ed.set_cursor_position(0);
+  key(&ed, Qt::Key_Right, Qt::ShiftModifier);
+  QCOMPARE(calls.size(), std::size_t{4});
+  QCOMPARE(calls[3].text, QString("a"));
+  QCOMPARE(calls[3].mode, QClipboard::Selection);
+  QCOMPARE(clip->text(), QString("none"));
+
+  ed.set_clipboard_hook({});
+  ed.copy();
+  QCOMPARE(calls.size(), std::size_t{4});
+  QCOMPARE(clip->text(), QString("a"));
 }
 
 void TestSourceEditor::middle_click_pastes_primary() {
@@ -1189,6 +1246,10 @@ void TestSourceEditor::commands_on_long_list() {
   });
   ed.undo();
   QCOMPARE(ed.text(), text);
+  timed("copy_html", [&] {
+    ed.select(0, ed.text().size());
+    QVERIFY(lumos::selection_html(ed.document(), ed.selection()).has_value());
+  });
 
   {
     std::string table = "| a | b |\n| --- | --- |\n";

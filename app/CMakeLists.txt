@@ -10,7 +10,7 @@ configure_file(help/mcp.md ${LUMOS_MD_HELP_BUILD}/mcp.md COPYONLY)
 set(LUMOS_MD_DEFS LUMOS_MD_VERSION="${PROJECT_VERSION}" LUMOS_MD_HELP_DIR="${LUMOS_MD_HELP_REL}")
 
 add_executable(lumos-md main.cpp main_window.cpp document_tab.cpp app_paths.cpp app_log.cpp drafts.cpp file_watch.cpp
-               find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp mcp_bridge.cpp mcp_server.cpp merge_window.cpp
+               find_bar.cpp line_merge.cpp link_open.cpp mcp_bridge.cpp mcp_server.cpp merge_window.cpp
                open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp single_instance.cpp)
 target_link_libraries(lumos-md PRIVATE lumos::qt Qt6::Network)
 target_compile_definitions(lumos-md PRIVATE ${LUMOS_MD_DEFS})
@@ -39,7 +39,7 @@ endif()
 find_package(Qt6 QUIET COMPONENTS Test)
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_window_tests tests/test_main_window.cpp main_window.cpp document_tab.cpp drafts.cpp
-                 file_watch.cpp find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp mcp_server.cpp
+                 file_watch.cpp find_bar.cpp line_merge.cpp link_open.cpp mcp_server.cpp
                  merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp)
   set_target_properties(lumos_app_window_tests PROPERTIES AUTOMOC ON)
   target_include_directories(lumos_app_window_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -52,7 +52,7 @@ endif()
 
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_drafts_tests tests/test_drafts_window.cpp main_window.cpp document_tab.cpp drafts.cpp
-                 file_watch.cpp find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp mcp_server.cpp
+                 file_watch.cpp find_bar.cpp line_merge.cpp link_open.cpp mcp_server.cpp
                  merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp)
   set_target_properties(lumos_app_drafts_tests PROPERTIES AUTOMOC ON)
   target_include_directories(lumos_app_drafts_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -65,7 +65,7 @@ endif()
 
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_watch_tests tests/test_file_watch_window.cpp main_window.cpp document_tab.cpp drafts.cpp
-                 file_watch.cpp find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp mcp_server.cpp
+                 file_watch.cpp find_bar.cpp line_merge.cpp link_open.cpp mcp_server.cpp
                  merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp)
   set_target_properties(lumos_app_watch_tests PROPERTIES AUTOMOC ON)
   target_include_directories(lumos_app_watch_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -88,7 +88,7 @@ endif()
 
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_preview_tests tests/test_preview.cpp main_window.cpp document_tab.cpp drafts.cpp
-                 file_watch.cpp find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp mcp_server.cpp
+                 file_watch.cpp find_bar.cpp line_merge.cpp link_open.cpp mcp_server.cpp
                  merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp)
   set_target_properties(lumos_app_preview_tests PROPERTIES AUTOMOC ON)
   target_include_directories(lumos_app_preview_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -102,7 +102,7 @@ endif()
 
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_instance_tests tests/test_single_instance.cpp single_instance.cpp main_window.cpp
-                 document_tab.cpp drafts.cpp file_watch.cpp find_bar.cpp html_paste.cpp line_merge.cpp link_open.cpp
+                 document_tab.cpp drafts.cpp file_watch.cpp find_bar.cpp line_merge.cpp link_open.cpp
                  mcp_server.cpp merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp toolbar_icons.cpp)
   set_target_properties(lumos_app_instance_tests PROPERTIES AUTOMOC ON)
   target_include_directories(lumos_app_instance_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -115,7 +115,7 @@ endif()
 
 if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   add_executable(lumos_app_mcp_tests tests/test_mcp_server.cpp mcp_server.cpp mcp_bridge.cpp single_instance.cpp
-                 main_window.cpp document_tab.cpp drafts.cpp file_watch.cpp find_bar.cpp html_paste.cpp
+                 main_window.cpp document_tab.cpp drafts.cpp file_watch.cpp find_bar.cpp
                  line_merge.cpp link_open.cpp merge_window.cpp open_tabs.cpp preview.cpp recent_files.cpp theme.cpp
                  toolbar_icons.cpp)
   set_target_properties(lumos_app_mcp_tests PROPERTIES AUTOMOC ON)
@@ -127,15 +127,4 @@ if(LUMOS_BUILD_TESTS AND Qt6Test_FOUND)
   lumos_harden(lumos_app_mcp_tests)
   add_test(NAME lumos_app_mcp_tests COMMAND lumos_app_mcp_tests)
   set_tests_properties(lumos_app_mcp_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-endif()
-
-if(LUMOS_BUILD_TESTS AND TARGET Catch2::Catch2)
-  add_executable(lumos_app_paste_tests tests/test_html_paste.cpp html_paste.cpp)
-  target_include_directories(lumos_app_paste_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  target_link_libraries(lumos_app_paste_tests PRIVATE lumos::core Qt6::Gui Catch2::Catch2)
-  target_compile_definitions(lumos_app_paste_tests PRIVATE
-    LUMOS_PASTE_TEST_DATA="${CMAKE_CURRENT_SOURCE_DIR}/tests/data/paste")
-  lumos_harden(lumos_app_paste_tests)
-  add_test(NAME lumos_app_paste_tests COMMAND lumos_app_paste_tests)
-  set_tests_properties(lumos_app_paste_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 endif()

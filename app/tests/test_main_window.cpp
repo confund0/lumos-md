@@ -104,6 +104,7 @@ class TestMainWindow : public QObject {
   void paste_html_is_one_undo_step();
   void paste_html_key_reaches_window();
   void paste_html_in_code_block_is_plain_paste();
+  void copy_puts_text_and_html();
   void open_and_save_keep_exact_bytes();
   void save_as_untitled_sets_path();
   void save_as_cancel_keeps_untitled();
@@ -512,6 +513,25 @@ void TestMainWindow::paste_html_key_reaches_window() {
   set_clipboard(QStringLiteral("<i>x</i>"), QStringLiteral("x"));
   QTest::sendKeyEvent(QTest::Click, editor, Qt::Key_V, QString(QChar(0x16)), Qt::ControlModifier | Qt::AltModifier);
   QCOMPARE(editor->text(), std::string("*x*"));
+}
+
+void TestMainWindow::copy_puts_text_and_html() {
+  lumos::qt::SourceEditor* editor = window_->current_tab()->editor();
+  editor->set_text("a **b** c\n\n- d\n");
+  editor->select(2, 7);
+  editor->copy();
+  const QMimeData* mime = QGuiApplication::clipboard()->mimeData();
+  QCOMPARE(mime->text(), QString("**b**"));
+  QCOMPARE(mime->html(), QString("<meta charset=\"utf-8\"><p><strong>b</strong></p>\n"));
+  editor->select(11, 14);
+  editor->cut();
+  QCOMPARE(editor->text(), std::string("a **b** c\n\n\n"));
+  mime = QGuiApplication::clipboard()->mimeData();
+  QCOMPARE(mime->text(), QString("- d"));
+  QCOMPARE(mime->html(), QString("<meta charset=\"utf-8\"><ul>\n<li>d</li>\n</ul>\n"));
+  editor->use_clipboard_as_primary_for_tests(true);
+  editor->selectAll();
+  QCOMPARE(QGuiApplication::clipboard()->text(), QString("- d"));
 }
 
 void TestMainWindow::paste_html_in_code_block_is_plain_paste() {

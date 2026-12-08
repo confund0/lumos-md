@@ -295,3 +295,59 @@ TEST_CASE("tools: property check over random edits", "[tools]") {
     check_same(properties(doc), properties(Document(text)));
   }
 }
+
+namespace {
+
+std::optional<std::string> html_of(const std::string& text, std::size_t start, std::size_t end) {
+  const Document doc(text);
+  return lumos::selection_html(doc, lumos::Selection{start, end});
+}
+
+std::size_t at(const std::string& text, std::string_view part) { return text.find(part); }
+
+}  
+
+TEST_CASE("tools: selection_html renders the selected text", "[tools]") {
+  const std::string text = "alpha *beta* gamma\n";
+  CHECK(html_of(text, 0, text.size()) == "<p>alpha <em>beta</em> gamma</p>\n");
+  CHECK(html_of(text, 6, 12) == "<p><em>beta</em></p>\n");
+  CHECK(html_of(text, 12, 6) == "<p><em>beta</em></p>\n");
+  CHECK(html_of(text, 3, 3) == "");
+  lumos::md::HtmlOptions options;
+  options.output_cap = 5;
+  CHECK(lumos::selection_html(Document(text), lumos::Selection{0, text.size()}, options) == std::nullopt);
+}
+
+TEST_CASE("tools: selection_html resolves references through the document", "[tools]") {
+  const std::string text = "see [x] and [y][]\n\n[x]: /a&amp;b \"T&amp; \\\"q\\\"\"\n[Y]: <c d> 'e'\n[x]: /second\n";
+  const std::size_t end = at(text, "\n\n");
+  CHECK(html_of(text, 0, end) ==
+        "<p>see <a href=\"/a&amp;b\" title=\"T&amp; &quot;q&quot;\">x</a> and <a href=\"c%20d\" title=\"e\">y</a></p>\n");
+}
+
+TEST_CASE("tools: selection_html removes the common indent", "[tools]") {
+  const std::string text = "- a\n  - b\n    - c\n";
+  CHECK(html_of(text, at(text, "  - b"), text.size()) == "<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n");
+  CHECK(html_of(text, at(text, "- b"), text.size()) == "<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n");
+  CHECK(html_of(text, at(text, "- c"), text.size()) == "<ul>\n<li>c</li>\n</ul>\n");
+}
+
+TEST_CASE("tools: selection_html inside a code block", "[tools]") {
+  const std::string fenced = "```py\n# x\ny\n```\n";
+  CHECK(html_of(fenced, at(fenced, "# x"), at(fenced, "y\n```") + 1) ==
+        "<pre><code class=\"language-py\"># x\ny\n</code></pre>\n");
+  const std::string quoted = "> ```\n> a\n> b\n> ```\n";
+  CHECK(html_of(quoted, at(quoted, "a"), at(quoted, "b") + 1) == "<pre><code>a\nb\n</code></pre>\n");
+  const std::string tildes = "```\n~~~~\n```\n";
+  CHECK(html_of(tildes, 4, 8) == "<pre><code>~~~~\n</code></pre>\n");
+  const std::string with_def = "[x]: /u\n\n```\ncode\n```\n";
+  CHECK(html_of(with_def, at(with_def, "```"), at(with_def, "code") + 4) == "<pre><code>code\n</code></pre>\n");
+}
+
+TEST_CASE("tools: selection_html and front matter", "[tools]") {
+  const std::string front = "---\nt: 1\n---\ntext\n";
+  CHECK(html_of(front, 0, front.size()) == "<p>text</p>\n");
+  CHECK(html_of(front, 0, 6) == "");
+  const std::string middle = "a\n\n---\nb: 1\n---\n";
+  CHECK(html_of(middle, at(middle, "---"), middle.size()) == "<hr />\n<h2>b: 1</h2>\n");
+}

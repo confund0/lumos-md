@@ -1,4 +1,4 @@
-#include "html_paste.hpp"
+#include "lumos/qt/html_paste.hpp"
 
 #include <QChar>
 #include <QFont>
@@ -8,6 +8,8 @@
 #include <QTextImageFormat>
 #include <QTextList>
 #include <QTextTable>
+#include <QUrl>
+#include <QVariant>
 
 #include <cstddef>
 #include <string>
@@ -20,7 +22,12 @@
 
 namespace {
 
-constexpr std::string_view kComp = "app";
+constexpr std::string_view kComp = "qt";
+
+class NoResourceDocument : public QTextDocument {
+ protected:
+  QVariant loadResource(int  , const QUrl&  ) override { return {}; }
+};
 
 QString clean_text(const QString& in) {
   QString out;
@@ -88,12 +95,17 @@ void append_fragment(const QTextFragment& frag, bool in_heading, std::vector<std
   const bool italic = cf.fontItalic();
   const bool strike = cf.fontStrikeOut();
   const bool code = cf.fontFamilies().toString().contains(QLatin1String("monospace"), Qt::CaseInsensitive);
-  const QString href = cf.isAnchor() ? cf.anchorHref() : QString();
+  const QString href = cf.anchorHref();
   const QString text = clean_text(frag.text());
   int start = 0;
   for (int i = 0; i <= text.size(); ++i) {
     if (i == text.size() || text[i] == QChar::LineSeparator) {
-      if (i > start) {
+      std::vector<Piece>& line = lines.back();
+      if (i > start && !line.empty() && !line.back().is_image && line.back().bold == bold &&
+          line.back().italic == italic && line.back().strike == strike && line.back().code == code &&
+          line.back().href == href) {
+        line.back().text += text.mid(start, i - start);
+      } else if (i > start) {
         Piece p;
         p.text = text.mid(start, i - start);
         p.bold = bold;
@@ -101,7 +113,7 @@ void append_fragment(const QTextFragment& frag, bool in_heading, std::vector<std
         p.strike = strike;
         p.code = code;
         p.href = href;
-        lines.back().push_back(std::move(p));
+        line.push_back(std::move(p));
       }
       if (i < text.size()) lines.push_back({});
       start = i + 1;
@@ -120,7 +132,7 @@ std::vector<std::vector<Piece>> block_lines(const QTextBlock& b, bool in_heading
   return lines;
 }
 
-std::vector<Piece> cell_pieces(QTextDocument& qdoc, const QTextTableCell& cell) {
+std::vector<Piece> cell_pieces(QTextDocument& qdoc, const QTextTableCell& cell, bool header) {
   std::vector<std::vector<Piece>> lines;
   lines.push_back({});
   const int last = cell.lastCursorPosition().position();
@@ -133,7 +145,7 @@ std::vector<Piece> cell_pieces(QTextDocument& qdoc, const QTextTableCell& cell) 
     }
     for (auto it = b.begin(); !it.atEnd(); ++it) {
       const QTextFragment frag = it.fragment();
-      if (frag.isValid()) append_fragment(frag, false, lines);
+      if (frag.isValid()) append_fragment(frag, header, lines);
     }
   }
   std::vector<Piece> flat;
@@ -168,14 +180,88 @@ void apply_result(lumos::Document& scratch, lumos::Selection& cur, const lumos::
   cur = r.selection;
 }
 
+QString line_text_from(const std::vector<Piece>& lines_flat, std::size_t i) {
+  QString text;
+  for (; i < lines_flat.size() && !lines_flat[i].is_break; ++i) text += lines_flat[i].text;
+  return text;
+}
+
+struct LineMarker {
+  qsizetype length = 0;
+  bool ordered = false;
+};
+
+LineMarker line_marker(const QString& line) {
+  const lumos::Document probe(line.toStdString());
+  const lumos::SyntaxTree& tree = probe.tree();
+  const lumos::NodeId list = tree.first_child(tree.root());
+  if (list == lumos::no_node || tree.node(list).kind != lumos::NodeKind::list) return {};
+  for (lumos::NodeId id = list; id < tree.node(list).subtree_end; ++id) {
+    if (tree.node(id).kind != lumos::NodeKind::list_marker) continue;
+    qsizetype end = static_cast<qsizetype>(tree.node(id).end);
+    while (end < line.size() && (line[end] == QLatin1Char(' ') || line[end] == QLatin1Char('\t'))) ++end;
+    return {end, tree.node(list).ordered};
+  }
+  return {};
+}
+
+bool on_item_first_line(const lumos::Document& scratch, std::size_t cur, bool ordered) {
+  const lumos::SyntaxTree& tree = scratch.tree();
+  for (lumos::NodeId id = tree.node_at(cur > 0 ? cur - 1 : 0); id != lumos::no_node; id = tree.node(id).parent) {
+    if (tree.node(id).kind != lumos::NodeKind::list_item) continue;
+    const lumos::NodeId list = tree.node(id).parent;
+    return list != lumos::no_node && tree.node(list).ordered == ordered &&
+           scratch.buffer().line_of(tree.node(id).start) == scratch.buffer().line_of(cur);
+  }
+  return false;
+}
+
+void drop_line_start(std::vector<Piece>& lines_flat, std::size_t i, qsizetype count) {
+  for (; i < lines_flat.size() && count > 0 && !lines_flat[i].is_break && !lines_flat[i].is_image; ++i) {
+    const qsizetype n = std::min(count, lines_flat[i].text.size());
+    lines_flat[i].text.remove(0, n);
+    count -= n;
+  }
+}
+
 void type_lines(lumos::Document& scratch, lumos::Selection& cur, std::string_view newline,
-                 std::vector<Piece>& lines_flat, bool is_cell, Counts& counts) {
+                 std::vector<Piece>& lines_flat, bool is_cell, Counts& counts,
+                 const lumos::qt::HtmlPasteOptions& options) {
   std::vector<Run> runs;
-  for (auto& piece : lines_flat) {
+  std::optional<std::size_t> backslash;
+  std::size_t after_break = 0;
+  const auto check_backslash = [&] {
+    if (!backslash || cur.cursor == after_break) return;
+    const std::size_t bs = *backslash;
+    backslash.reset();
+    if (scratch.tree().node(scratch.tree().node_at(bs)).kind == lumos::NodeKind::hard_break) return;
+    scratch.apply(lumos::Edit{bs, 1, {}});
+    cur = {cur.cursor - 1, cur.cursor - 1};
+    for (Run& run : runs) {
+      if (run.start > bs) --run.start;
+      if (run.end > bs) --run.end;
+    }
+  };
+  for (std::size_t i = 0; i < lines_flat.size(); ++i) {
+    Piece& piece = lines_flat[i];
     if (piece.is_break) {
+      check_backslash();
+      const LineMarker marker = line_marker(line_text_from(lines_flat, i + 1));
+      if (marker.length > 0 && on_item_first_line(scratch, cur.cursor, marker.ordered)) {
+        if (auto r = lumos::insert_newline(scratch, cur, newline)) {
+          apply_result(scratch, cur, *r);
+          drop_line_start(lines_flat, i + 1, marker.length);
+          continue;
+        }
+      }
       auto r = lumos::insert_line_break(scratch, cur, newline);
       if (r) {
         apply_result(scratch, cur, *r);
+        const lumos::Edit& e = r->edits.front();
+        if (e.inserted.starts_with('\\')) {
+          backslash = e.offset;
+          after_break = cur.cursor;
+        }
       } else {
         counts.dropped++;
       }
@@ -206,19 +292,42 @@ void type_lines(lumos::Document& scratch, lumos::Selection& cur, std::string_vie
     cur = {run.end, run.end};
     if (run.bold || run.italic || run.strike || run.code || !run.href.isEmpty()) runs.push_back(run);
   }
+  check_backslash();
   const std::size_t pre_marks_end = cur.cursor;
   std::ptrdiff_t growth = 0;
   const auto track = [&](const lumos::Edit& e) {
     scratch.apply(e);
     growth += static_cast<std::ptrdiff_t>(e.inserted.size()) - static_cast<std::ptrdiff_t>(e.removed);
   };
-  for (auto it = runs.rbegin(); it != runs.rend(); ++it) {
-    if (it->is_image) {
+  QString link_href;
+  std::size_t link_start = 0, link_end = 0;
+  const auto place_link = [&] {
+    if (link_href.isEmpty()) return;
+    counts.runs++;
+    const std::string url = link_href.toStdString();
+    link_href.clear();
+    if (lumos::md::is_dangerous_url(url)) {
+      counts.dropped++;
+      return;
+    }
+    const std::string text = scratch.text().substr(link_start, link_end - link_start);
+    auto r = lumos::insert_link(scratch, lumos::Selection{link_start, link_end}, text, url);
+    if (r) {
+      for (const auto& e : r->edits) track(e);
+    } else {
+      counts.dropped++;
+    }
+  };
+  for (std::size_t i = runs.size(); i-- > 0;) {
+    const Run& run = runs[i];
+    const bool joins_link = !link_href.isEmpty() && run.href == link_href && run.end == runs[i + 1].start;
+    if (!joins_link) place_link();
+    if (run.is_image) {
       counts.runs++;
       bool placed = false;
-      if (!it->src.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
-        auto r = lumos::insert_image(scratch, lumos::Selection{it->start, it->start}, it->alt.toStdString(),
-                                      it->src.toStdString());
+      if (options.keep_images && !run.src.startsWith(QLatin1String("data:"), Qt::CaseInsensitive)) {
+        auto r = lumos::insert_image(scratch, lumos::Selection{run.start, run.start}, run.alt.toStdString(),
+                                      run.src.toStdString());
         if (r) {
           for (const auto& e : r->edits) track(e);
           placed = true;
@@ -226,11 +335,12 @@ void type_lines(lumos::Document& scratch, lumos::Selection& cur, std::string_vie
       }
       if (!placed) {
         counts.dropped++;
-        if (!it->alt.isEmpty()) track(lumos::Edit{it->start, 0, it->alt.toStdString()});
+        if (!run.alt.isEmpty()) track(lumos::Edit{run.start, 0, run.alt.toStdString()});
       }
       continue;
     }
-    lumos::Selection range{it->start, it->end};
+    const std::ptrdiff_t growth_before = growth;
+    lumos::Selection range{run.start, run.end};
     const auto wrap = [&](lumos::InlineKind kind) {
       counts.runs++;
       auto r = lumos::toggle_inline(scratch, range, kind);
@@ -241,27 +351,21 @@ void type_lines(lumos::Document& scratch, lumos::Selection& cur, std::string_vie
         counts.dropped++;
       }
     };
-    if (it->code) wrap(lumos::InlineKind::code);
-    if (it->strike) wrap(lumos::InlineKind::strikethrough);
-    if (it->italic) wrap(lumos::InlineKind::emphasis);
-    if (it->bold) wrap(lumos::InlineKind::strong);
-    if (!it->href.isEmpty()) {
-      counts.runs++;
-      const std::string url = it->href.toStdString();
-      if (lumos::md::is_dangerous_url(url)) {
-        counts.dropped++;
-      } else {
-        const std::size_t lo = std::min(range.anchor, range.cursor), hi = std::max(range.anchor, range.cursor);
-        const std::string text = scratch.text().substr(lo, hi - lo);
-        auto r = lumos::insert_link(scratch, range, text, url);
-        if (r) {
-          for (const auto& e : r->edits) track(e);
-        } else {
-          counts.dropped++;
-        }
-      }
+    if (run.code) wrap(lumos::InlineKind::code);
+    if (run.strike) wrap(lumos::InlineKind::strikethrough);
+    if (run.italic) wrap(lumos::InlineKind::emphasis);
+    if (run.bold) wrap(lumos::InlineKind::strong);
+    const std::ptrdiff_t grew = growth - growth_before;
+    if (joins_link) {
+      link_start = run.start;
+      link_end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(link_end) + grew);
+    } else if (!run.href.isEmpty()) {
+      link_href = run.href;
+      link_start = run.start;
+      link_end = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(run.end) + grew);
     }
   }
+  place_link();
   cur = {pre_marks_end + static_cast<std::size_t>(growth), pre_marks_end + static_cast<std::size_t>(growth)};
 }
 
@@ -439,14 +543,16 @@ ListMove move_to_list(lumos::Document& scratch, lumos::Selection& cur, std::stri
 
 }  
 
-std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos::Selection sel,
-                                               const QString& html, std::string_view newline) {
+namespace lumos::qt {
+
+std::optional<CommandResult> paste_html(const Document& doc, Selection sel, const QString& html,
+                                        std::string_view newline, const HtmlPasteOptions& options) {
   using lumos::BlockKind;
 
   const lumos::Format fmt_at_sel = lumos::format_at(doc, sel);
   if (fmt_at_sel.code_block || fmt_at_sel.table) return std::nullopt;
 
-  QTextDocument qdoc;
+  NoResourceDocument qdoc;
   qdoc.setHtml(html);
 
   const std::size_t sel_start = std::min(sel.anchor, sel.cursor);
@@ -467,6 +573,11 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
   ListTracker lt{initial_list_depth, initial_list_ordered, {}};
   bool list_untouched_by_paste = true;
   bool first_block = true;
+  if (sel_start > 0 && doc.text()[sel_start - 1] == '\n' &&
+      (sel_end == doc.size() || doc.text()[sel_end] == '\n' || doc.text()[sel_end] == '\r')) {
+    for (lumos::NodeId id = doc.tree().node_at(sel_start - 1); id != lumos::no_node; id = doc.tree().node(id).parent)
+      if (doc.tree().node(id).kind == lumos::NodeKind::table) first_block = false;
+  }
   bool last_was_paragraph = false;
 
   Counts counts;
@@ -488,8 +599,8 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
               auto nc = lumos::next_cell(scratch, cur, newline);
               if (nc) apply_result(scratch, cur, *nc);
             }
-            std::vector<Piece> pieces = cell_pieces(qdoc, table->cellAt(row, col));
-            type_lines(scratch, cur, newline, pieces,  true, counts);
+            std::vector<Piece> pieces = cell_pieces(qdoc, table->cellAt(row, col), row == 0);
+            type_lines(scratch, cur, newline, pieces,  true, counts, options);
           }
         }
         auto ft = lumos::format_table(scratch, cur);
@@ -548,7 +659,7 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
         apply_result(scratch, cur, *r);
         std::vector<std::vector<Piece>> lines = block_lines(b,  true);
         std::vector<Piece> flat = flatten_lines(lines);
-        type_lines(scratch, cur, newline, flat,  false, counts);
+        type_lines(scratch, cur, newline, flat,  false, counts, options);
         ++counts.blocks;
       }
       b = b.next();
@@ -579,7 +690,7 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
                                    is_list_sibling(b.next(), qlist);
       if (open_next_shell) {
         std::vector<Piece> line0 = lines.front();
-        type_lines(scratch, cur, newline, line0,  false, counts);
+        type_lines(scratch, cur, newline, line0,  false, counts, options);
         const std::size_t p = cur.cursor;
         auto r = lumos::insert_newline(scratch, cur, newline);
         std::size_t shell_end = p;
@@ -594,12 +705,12 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
         Piece lead_break;
         lead_break.is_break = true;
         flat_rest.insert(flat_rest.begin(), lead_break);
-        type_lines(scratch, cur, newline, flat_rest,  false, counts);
+        type_lines(scratch, cur, newline, flat_rest,  false, counts, options);
         const std::size_t grew = cur.cursor - p;
         cur = {shell_end + grew, shell_end + grew};
       } else {
         std::vector<Piece> flat = flatten_lines(lines);
-        type_lines(scratch, cur, newline, flat,  false, counts);
+        type_lines(scratch, cur, newline, flat,  false, counts, options);
       }
       if (mv.toggle_after_type) {
         auto r = lumos::toggle_block(scratch, cur, target_ordered ? BlockKind::ordered_list : BlockKind::bullet_list);
@@ -635,7 +746,7 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
         apply_result(scratch, cur, *r);
         std::vector<std::vector<Piece>> lines = block_lines(b,  false);
         std::vector<Piece> flat = flatten_lines(lines);
-        type_lines(scratch, cur, newline, flat,  false, counts);
+        type_lines(scratch, cur, newline, flat,  false, counts, options);
         ++counts.blocks;
       }
       b = b.next();
@@ -660,7 +771,7 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
     first_block = false;
     last_was_paragraph = true;
     std::vector<Piece> flat = flatten_lines(lines);
-    type_lines(scratch, cur, newline, flat,  false, counts);
+    type_lines(scratch, cur, newline, flat,  false, counts, options);
     ++counts.blocks;
     b = b.next();
   }
@@ -668,7 +779,9 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
   if (counts.blocks == 0) return std::nullopt;
 
   const std::size_t paste_end = cur.cursor;
-  if (has_trailing && !last_was_paragraph) ensure_plain(scratch, cur, newline, lt, in_quote, false);
+  const bool list_line_end = initial_list_depth > 0 && lt.depth > 0 &&
+                             scratch.text().compare(cur.cursor, newline.size(), newline) == 0;
+  if (has_trailing && !last_was_paragraph && !list_line_end) ensure_plain(scratch, cur, newline, lt, in_quote, false);
 
   const std::string& old_text = doc.text();
   const std::string& new_text = scratch.text();
@@ -693,3 +806,5 @@ std::optional<lumos::CommandResult> paste_html(const lumos::Document& doc, lumos
               {"bytes", std::to_string(html.toUtf8().size())}});
   return result;
 }
+
+}  

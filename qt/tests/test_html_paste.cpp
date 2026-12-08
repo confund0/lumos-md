@@ -12,6 +12,8 @@
 #include <QTextFragment>
 #include <QTextList>
 #include <QTextTable>
+#include <QTemporaryDir>
+#include <QUrl>
 
 #include <cstdio>
 #include <fstream>
@@ -19,10 +21,10 @@
 #include <string>
 #include <vector>
 
-#include "html_paste.hpp"
 #include "lumos/commands.hpp"
 #include "lumos/document.hpp"
 #include "lumos/md/html_renderer.hpp"
+#include "lumos/qt/html_paste.hpp"
 #include "lumos/text_source.hpp"
 
 namespace {
@@ -40,7 +42,7 @@ std::string data_path(const char* name) {
 
 std::string paste_into_empty(const QString& html) {
   lumos::Document doc;
-  auto r = paste_html(doc, lumos::Selection{0, 0}, html, "\n");
+  auto r = lumos::qt::paste_html(doc, lumos::Selection{0, 0}, html, "\n");
   if (!r) return "<REFUSED>";
   lumos::Document scratch(doc.text());
   for (auto& e : r->edits) scratch.apply(e);
@@ -257,11 +259,11 @@ TEST_CASE("sample 4: table") {
   CHECK(out ==
         "#### Nutrition (per serving)\n"
         "\n"
-        "| **Nutrient**   | **Amount** |\n"
-        "| -------------- | ---------- |\n"
-        "| Calories       | 120 kcal   |\n"
-        "| Fat            | **4 g**    |\n"
-        "| Salt \\| sodium | 0.8 g      |");
+        "| Nutrient       | Amount   |\n"
+        "| -------------- | -------- |\n"
+        "| Calories       | 120 kcal |\n"
+        "| Fat            | **4 g**  |\n"
+        "| Salt \\| sodium | 0.8 g    |");
 }
 
 TEST_CASE("sample 5: code and quote") {
@@ -425,9 +427,10 @@ TEST_CASE("round trip of all samples") {
   }
 }
 
-std::optional<std::string> paste_at(const std::string& doc_text, std::size_t offset, const QString& html) {
+std::optional<std::string> paste_at(const std::string& doc_text, std::size_t offset, const QString& html,
+                                    const lumos::qt::HtmlPasteOptions& options = {}) {
   lumos::Document doc(doc_text);
-  auto r = paste_html(doc, lumos::Selection{offset, offset}, html, "\n");
+  auto r = lumos::qt::paste_html(doc, lumos::Selection{offset, offset}, html, "\n", options);
   if (!r) return std::nullopt;
   lumos::Document scratch(doc.text());
   for (auto& e : r->edits) scratch.apply(e);
@@ -465,6 +468,13 @@ TEST_CASE("paste C1: list into a list item, text before cursor") {
   REQUIRE(out.has_value());
   CHECK(*out == "- item\n- a\n- b");
   check_untouched_lines(before, *out, 0, before.size());
+}
+
+TEST_CASE("paste C1: list into a list item with an item after it") {
+  const std::string before = "- item one\n- item two\n\n1. first\n2. second\n";
+  const auto out = paste_at(before, before.find('\n'), QStringLiteral("<ul><li>a</li><li>b</li></ul>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "- item one\n- a\n- b\n- item two\n\n1. first\n2. second\n");
 }
 
 TEST_CASE("paste C2: list into a quote, text before cursor") {
@@ -515,6 +525,13 @@ TEST_CASE("paste C7: two paragraphs into a quote, text before cursor") {
   check_untouched_lines(before, *out, 0, before.size());
 }
 
+TEST_CASE("paste C8: two paragraphs into a quote with a paragraph after it") {
+  const std::string before = "> quoted text\n\nPaste mid line here.\n";
+  const auto out = paste_at(before, before.find('\n'), QStringLiteral("<p><b>R</b>: x</p><p><b>B</b>: y</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "> quoted text**R**: x\n>\n> **B**: y\n\nPaste mid line here.\n");
+}
+
 TEST_CASE("paste R1: toggle_inline refuses on a quoted bold run") {
   const auto out = paste_at("", 0, QStringLiteral("<p>a<b>\"q\"</b>b</p>"));
   REQUIRE(out.has_value());
@@ -545,11 +562,105 @@ TEST_CASE("paste R4: a data: image keeps only its alt text") {
   CHECK(*out == "pic");
 }
 
+TEST_CASE("paste: keep_images false keeps only the alt text") {
+  const auto out = paste_at("", 0, QStringLiteral("<p>a <img src=\"https://x/p.png\" alt=\"pic\"> b</p>"),
+                            lumos::qt::HtmlPasteOptions{.keep_images = false});
+  REQUIRE(out.has_value());
+  CHECK(*out == "a pic b");
+}
+
+TEST_CASE("paste R6: a local stylesheet the HTML imports is not read") {
+  QTemporaryDir dir;
+  REQUIRE(dir.isValid());
+  const QString css = dir.filePath(QStringLiteral("bold.css"));
+  {
+    std::ofstream f(css.toStdString());
+    f << "p { font-weight: bold; }\n";
+  }
+  const QString url = QUrl::fromLocalFile(css).toString();
+  const auto import = paste_at("", 0, QStringLiteral("<style>@import url(%1);</style><p>a</p>").arg(url));
+  REQUIRE(import.has_value());
+  CHECK(*import == "a");
+}
+
+TEST_CASE("paste R7: numbered lines after a <br> become a list") {
+  const auto out = paste_at("", 0,
+                            QStringLiteral("<p><strong>Table of Contents:</strong><br>1. <a href=\"https://x/#a\">Mains</a>"
+                                           "<br>2. <a href=\"https://x/#b\">Appetizers</a><br>3. Soups</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "**Table of Contents:**\n1. [Mains](https://x/#a)\n2. [Appetizers](https://x/#b)\n3. Soups");
+}
+
+TEST_CASE("paste R7: bullet lines after a <br> become a list") {
+  const auto out = paste_at("", 0, QStringLiteral("<p>Shopping:<br>- bread<br>- milk</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "Shopping:\n- bread\n- milk");
+}
+
+TEST_CASE("paste R7: a heading line after a <br> gets no backslash") {
+  const auto out = paste_at("", 0, QStringLiteral("<p>foo<br># bar</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "foo\n# bar");
+}
+
+TEST_CASE("paste R7: a line that cannot start a list keeps its hard break") {
+  const auto out = paste_at("", 0, QStringLiteral("<p>Steps:<br>2. two</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "Steps:\\\n2. two");
+}
+
+TEST_CASE("paste R7: an image line after a <br> keeps its hard break") {
+  const auto out = paste_at("", 0, QStringLiteral("<p>text<br><img src=\"https://x/p.png\" alt=\"p\"></p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "text\\\n![p](https://x/p.png)");
+}
+
+TEST_CASE("paste R7: bullet lines after a <br> in a quote") {
+  const std::string before = "> q";
+  const auto out = paste_at(before, before.size(), QStringLiteral("<p>x<br>- a<br>- b</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "> qx\n> - a\n> - b");
+}
+
+TEST_CASE("paste R7: a list line after a <br> in a list item") {
+  const auto same = paste_at("", 0, QStringLiteral("<ul><li>a<br>- b</li></ul>"));
+  REQUIRE(same.has_value());
+  CHECK(*same == "- a\n- b");
+  const auto other = paste_at("", 0, QStringLiteral("<ul><li>a<br>1. b</li></ul>"));
+  REQUIRE(other.has_value());
+  CHECK(*other == "- a\n  1. b");
+}
+
+TEST_CASE("paste R8: a paragraph on the empty line below a table is no table row") {
+  const std::string end = "| a | b |\n|---|---|\n| 1 | 2 |\n";
+  const auto at_end = paste_at(end, end.size(), QStringLiteral("<p><b>m</b></p>"));
+  REQUIRE(at_end.has_value());
+  CHECK(*at_end == "| a | b |\n|---|---|\n| 1 | 2 |\n\n**m**");
+}
+
+TEST_CASE("paste R9: links of elements with an id are one link each") {
+  const auto out = paste_at(
+      "", 0,
+      QStringLiteral("<p id=\"p1\">of <a href=\"https://x/T\" id=\"a1\">Tazerwalt</a>, skins.<sup id=\"s1\">"
+                     "<a href=\"https://x/#c\" id=\"a2\"><span id=\"b1\">[</span>22<span id=\"b2\">]</span></a>"
+                     "</sup> In</p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "of [Tazerwalt](https://x/T), skins.[[22]](https://x/#c) In");
+}
+
+TEST_CASE("paste R9: a link with an italic part is one link") {
+  const auto out =
+      paste_at("", 0, QStringLiteral("<p>the <a href=\"https://x/P\">SMS <i>Panther</i></a> and <a href=\"https://x/a\">"
+                                     "<b>b</b></a><a href=\"https://x/b\">c</a></p>"));
+  REQUIRE(out.has_value());
+  CHECK(*out == "the [SMS *Panther*](https://x/P) and [**b**](https://x/a)[c](https://x/b)");
+}
+
 TEST_CASE("paste R5: cursor in a table cell refuses") {
   const std::string before = "| a | b |\n| - | - |\n| c | d |";
   const std::size_t offset = before.find('c');
   lumos::Document doc(before);
-  auto r = paste_html(doc, lumos::Selection{offset, offset}, QStringLiteral("<p>x</p>"), "\n");
+  auto r = lumos::qt::paste_html(doc, lumos::Selection{offset, offset}, QStringLiteral("<p>x</p>"), "\n");
   CHECK(!r.has_value());
 }
 
@@ -557,7 +668,7 @@ TEST_CASE("paste R5: cursor in a fenced code block refuses") {
   const std::string before = "```\ncode\n```";
   const std::size_t offset = before.find("code") + 4;
   lumos::Document doc(before);
-  auto r = paste_html(doc, lumos::Selection{offset, offset}, QStringLiteral("<p>x</p>"), "\n");
+  auto r = lumos::qt::paste_html(doc, lumos::Selection{offset, offset}, QStringLiteral("<p>x</p>"), "\n");
   CHECK(!r.has_value());
 }
 
@@ -576,7 +687,7 @@ TEST_CASE("paste timing on a long list") {
   const QString html = read_file(data_path("1-firefox-recipe.html"));
   QElapsedTimer timer;
   timer.start();
-  auto r = paste_html(doc, lumos::Selection{doc.size(), doc.size()}, html, "\n");
+  auto r = lumos::qt::paste_html(doc, lumos::Selection{doc.size(), doc.size()}, html, "\n");
   std::printf("paste_timing lines=%zu ms=%lld\n", doc.buffer().line_count(), static_cast<long long>(timer.elapsed()));
   CHECK(r.has_value());
 }

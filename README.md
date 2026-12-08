@@ -46,8 +46,9 @@ The editor app is `build/app/lumos-md [file.md]`. It opens files in
 tabs of one window: a second start opens its files there. A few seconds
 after an edit, the unsaved text goes to a draft file; after a crash, the
 next start offers to recover it. A file that changes on disk loads
-again as one undo step; a tab with unsaved changes asks first. Edit,
-Paste from HTML (Ctrl+Alt+V) pastes a copy from a web page as Markdown.
+again as one undo step; a tab with unsaved changes asks first. Edit ->
+Paste from HTML (Ctrl+Alt+V) pastes a copy from a web page as Markdown;
+Copy puts the selection as text and as HTML.
 View -> Show Preview shows the current tab as HTML next to the editor;
 View -> Theme picks the colours. AI agents can read the open files, with
 unsaved changes, and show a file or a line in it to the user, through MCP

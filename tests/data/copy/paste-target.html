@@ -1,0 +1,10 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Paste target</title>
+<p>Click in the box, then Ctrl+V or a middle click. Below the box: its HTML.</p>
+<div id="box" contenteditable="true" style="border: 1px solid #888; min-height: 20em; padding: 1em"></div>
+<pre id="dom" style="white-space: pre-wrap"></pre>
+<script>
+const box = document.getElementById('box');
+box.addEventListener('input', () => { document.getElementById('dom').textContent = box.innerHTML; });
+</script>

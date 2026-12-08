@@ -44,6 +44,8 @@ edit, and one Undo takes it back.
   as plain text.
 - Edit -> Paste from HTML (Ctrl+Alt+V) pastes a copy from a web page as
   Markdown.
+- Copy and Cut put the selection as text and as HTML: mail and office
+  apps paste it with its formatting.
 - Drag and drop of text inside the editor and from or to other apps.
   Middle click pastes the selected text (Linux).
 - Input methods (IME) and right-to-left text.

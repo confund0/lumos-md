@@ -1,3 +1,13 @@
+lumos-md (0.5.0-1) unstable; urgency=medium
+
+  * Added HTML to Copy and Cut: mail and office apps paste the
+    selection with its formatting.
+  * Fixed Paste from HTML with real web pages: links, citations,
+    table headers and line breaks in lists.
+  * Security and privacy fixes. Update recommended.
+
+ -- confund0 <110197472+confund0@users.noreply.github.com>  Tue, 08 Dec 2026 12:00:00 +0000
+
 lumos-md (0.4.1-1) unstable; urgency=medium
 
   * Added Tools -> MCP Allowed Folders: agents get only the open files

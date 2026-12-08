@@ -13,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -100,6 +101,8 @@ class SourceEditor : public QAbstractScrollArea {
   void reload_images();
   int line_height(std::size_t line) const;
   void use_clipboard_as_primary_for_tests(bool on) { clipboard_as_primary_ = on; }
+  using ClipboardHook = std::function<void(std::unique_ptr<QMimeData> mime, QClipboard::Mode mode)>;
+  void set_clipboard_hook(ClipboardHook hook) { clipboard_hook_ = std::move(hook); }
 
  public slots:
   void undo();
@@ -205,6 +208,7 @@ class SourceEditor : public QAbstractScrollArea {
   void select_word_at(std::size_t pos);
   void set_primary_selection();
   void paste_primary(std::size_t pos);
+  void put_selection(QClipboard::Mode mode);
   void insert_clipboard_text(const QString& clip, const char* event);
   std::optional<QClipboard::Mode> primary_mode() const;
   std::optional<std::size_t> char_at(QPointF doc_point) const;
@@ -264,6 +268,7 @@ class SourceEditor : public QAbstractScrollArea {
   bool caret_on_ = true;
   bool selecting_ = false;
   bool clipboard_as_primary_ = false;
+  ClipboardHook clipboard_hook_;
   qint64 double_click_ms_ = -1;
   QPointF double_click_at_;
   QBasicTimer blink_;

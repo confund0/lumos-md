@@ -8,7 +8,7 @@ and `qt/include/lumos/qt/` (Qt widget).
 | Layer | CMake target | Job |
 |---|---|---|
 | core | `lumos::core` | text buffer, parser, syntax tree, document, edit commands, find, tools, HTML renderer, log |
-| Qt adapter | `lumos::qt` | the `SourceEditor` widget: layout, painting, input, IME, clipboard, selection, undo groups, editing keys, styles |
+| Qt adapter | `lumos::qt` | the `SourceEditor` widget: layout, painting, input, IME, clipboard, selection, undo groups, editing keys, styles; Paste from HTML |
 
 Rules of the core:
 
@@ -119,6 +119,12 @@ host applies the edits as one undo step.
   a byte offset, as a link target (url, form, node range), or none.
 - `url_form(url)`: the class of a link target (relative path, absolute
   path, file URL, URL with a scheme, other).
+- `selection_html(document, selection, options)`: the selected text as
+  HTML, for Copy as HTML (`HtmlOptions` as for `render_html`). Reference
+  links resolve through the whole document. A selection inside one code
+  block gives a code block; the indent that all selected lines share is
+  removed. `""` for an empty selection, `std::nullopt` over the output
+  cap.
 
 ## HTML (`lumos/md/html_renderer.hpp`)
 
@@ -229,10 +235,42 @@ boundaries. All positions are UTF-8 byte offsets, as in the core.
 - Positions on screen: `offset_at(point)` (for a context menu),
   `cursor_rect()`, both in viewport coordinates.
 - Slots: `undo`, `redo`, `cut`, `copy`, `paste`, `selectAll`.
+- Clipboard: `set_clipboard_hook(hook)`. Copy, cut and the primary
+  selection then call `hook(mime, mode)` (`std::unique_ptr<QMimeData>`,
+  `QClipboard::Clipboard` or `QClipboard::Selection`) instead of
+  setting the clipboard; the host puts the data where it wants, and can
+  add formats. The hook runs before cut deletes the text, so
+  `selection()` is the copied range. An empty hook (the default): the
+  widget sets the clipboard. A drag does not use it. Copy as HTML in a
+  hook:
+
+  ```cpp
+  editor->set_clipboard_hook([editor](std::unique_ptr<QMimeData> mime, QClipboard::Mode mode) {
+    if (mode == QClipboard::Clipboard)
+      if (auto html = lumos::selection_html(editor->document(), editor->selection()); html && !html->empty())
+        mime->setHtml("<meta charset=\"utf-8\">" + QString::fromStdString(*html));
+    QGuiApplication::clipboard()->setMimeData(mime.release(), mode);
+  });
+  ```
 - Signals: `textChanged`, `modificationChanged`, `cursorPositionChanged`,
   `canUndoChanged`, `canRedoChanged`, `linkActivated(target)`,
   `imageRequested(url)`. No state depends on them, so a
   host can block them.
+
+## Paste from HTML (`lumos/qt/html_paste.hpp`)
+
+- `paste_html(doc, sel, html, newline, options)`: the clipboard's
+  `text/html` as Markdown, typed at `sel` through the edit commands.
+  Gives one edit (one undo step) and a cursor after the pasted text.
+  Apply it with `SourceEditor::apply_command`.
+- `std::nullopt`: do a plain paste. This happens in a code block, in a
+  table, or when the HTML has no text.
+- Needs a `QGuiApplication`. It reads no file the HTML names (a
+  stylesheet, an image).
+- `HtmlPasteOptions::keep_images` (default true): an image with a URL
+  becomes `![alt](url)`; with false, only its alt text. A `data:` image
+  always gives only its alt text.
+- Links with `is_dangerous_url` keep only their text.
 
 ## What the widget does and what the host does
 

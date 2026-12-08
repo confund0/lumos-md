@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "lumos/commands.hpp"
 #include "lumos/document.hpp"
 #include "lumos/md/html_renderer.hpp"
 
@@ -49,5 +50,8 @@ UrlForm url_form(std::string_view url) noexcept;
 Properties properties(const Document& document, const PropertiesOptions& options = {});
 
 std::optional<LinkTarget> link_at(const Document& document, std::size_t offset);
+
+std::optional<std::string> selection_html(const Document& document, Selection selection,
+                                          const md::HtmlOptions& options = {});
 
 }  
